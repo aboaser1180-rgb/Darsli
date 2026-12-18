@@ -1,0 +1,462 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'aboaser1180@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidUser(data) {
+      return data is map
+        && data.keys().hasAll([
+          'uid', 'name', 'grade', 'favoriteSubject',
+          'xp', 'weeklySolved', 'weeklyTarget', 'weeklyChallengeClaimed',
+          'streakDays', 'loginCount', 'banned', 'banReason', 'role',
+          'createdAt', 'lastLoginAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'name', 'grade', 'favoriteSubject',
+          'xp', 'weeklySolved', 'weeklyTarget', 'weeklyChallengeClaimed',
+          'streakDays', 'loginCount', 'banned', 'banReason', 'role',
+          'createdAt', 'lastLoginAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.grade is string && data.grade.size() >= 1 && data.grade.size() <= 40
+        && data.favoriteSubject is string && data.favoriteSubject.size() >= 1 && data.favoriteSubject.size() <= 40
+        && data.xp is int && data.xp >= 0 && data.xp <= 1000000
+        && data.weeklySolved is int && data.weeklySolved >= 0 && data.weeklySolved <= 10000
+        && data.weeklyTarget is int && data.weeklyTarget >= 1 && data.weeklyTarget <= 100
+        && data.weeklyChallengeClaimed is bool
+        && data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 3650
+        && data.loginCount is int && data.loginCount >= 1 && data.loginCount <= 1000000
+        && data.banned is bool
+        && data.banReason is string && data.banReason.size() <= 140
+        && data.role is string && data.role in ['student', 'admin']
+        && data.createdAt is timestamp
+        && data.lastLoginAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardItem(data) {
+      return data is map
+        && data.keys().hasAll(['uid', 'name', 'xp', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'xp', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.xp is int && data.xp >= 0 && data.xp <= 1000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedFile(data, ownerUid) {
+      return data is map
+        && data.keys().hasAll([
+          'id', 'ownerId', 'title', 'subject', 'category', 'status',
+          'editCount', 'sizeKb', 'content', 'fontFamily', 'headingColor',
+          'fontSize', 'hasCover', 'pageStyle', 'lineNumbers', 'note',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'subject', 'category', 'status',
+          'editCount', 'sizeKb', 'content', 'fontFamily', 'headingColor',
+          'fontSize', 'hasCover', 'pageStyle', 'lineNumbers', 'note',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.ownerId == ownerUid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 40
+        && data.category is string && data.category in ['واجب', 'ملخص', 'اختبار']
+        && data.status is string && data.status in ['تم الحفظ', 'قيد المراجعة']
+        && data.editCount is int && data.editCount >= 1 && data.editCount <= 100000
+        && data.sizeKb is int && data.sizeKb >= 1 && data.sizeKb <= 10000
+        && data.content is string && data.content.size() <= 50000
+        && data.fontFamily is string && data.fontFamily in ['ibm', 'cairo', 'tajawal', 'amiri', 'code']
+        && data.headingColor is string && data.headingColor.size() <= 20
+        && data.fontSize is int && data.fontSize >= 10 && data.fontSize <= 32
+        && data.hasCover is bool
+        && data.pageStyle is string && data.pageStyle in ['plain', 'lined', 'grid', 'academic']
+        && data.lineNumbers is bool
+        && data.note is string && data.note.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudyPlan(data, ownerUid) {
+      return data is map
+        && data.keys().hasAll([
+          'id', 'ownerId', 'title', 'examDate', 'days',
+          'completedTaskIds', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'examDate', 'days',
+          'completedTaskIds', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.ownerId == ownerUid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.examDate is string && data.examDate.size() >= 1 && data.examDate.size() <= 20
+        && data.days is list && data.days.size() >= 1 && data.days.size() <= 30
+        && data.days[0] is map
+        && data.completedTaskIds is list && data.completedTaskIds.size() <= 150
+        && (data.completedTaskIds.size() == 0 || data.completedTaskIds[0] is string)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChallenge(data) {
+      return data is map
+        && data.keys().hasAll([
+          'id', 'creatorUid', 'creatorName', 'title', 'subject', 'questions', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'creatorUid', 'creatorName', 'title', 'subject', 'questions', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.creatorUid)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 60
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 40
+        && data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 10
+        && data.questions[0] is map
+        && data.questions[0].keys().hasAll(['question', 'options', 'correctIndex', 'explanation'])
+        && data.createdAt is timestamp;
+    }
+
+    function isValidChallengeAttempt(data, targetChallengeId, targetUid) {
+      return data is map
+        && data.keys().hasAll([
+          'id', 'uid', 'challengeId', 'playerName', 'score', 'total', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'challengeId', 'playerName', 'score', 'total', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == targetUid
+        && data.uid == targetUid
+        && data.challengeId == targetChallengeId
+        && data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 60
+        && data.score is int && data.score >= 0 && data.score <= 20
+        && data.total is int && data.total >= 1 && data.total <= 20
+        && data.score <= data.total
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMetrics(data) {
+      return data is map
+        && data.keys().hasAll(['totalLogins', 'totalUsers', 'updatedAt'])
+        && data.keys().hasOnly(['totalLogins', 'totalUsers', 'updatedAt'])
+        && data.totalLogins is int && data.totalLogins >= 0 && data.totalLogins <= 100000000
+        && data.totalUsers is int && data.totalUsers >= 0 && data.totalUsers <= 10000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLoginEvent(data) {
+      return data is map
+        && data.keys().hasAll(['id', 'uid', 'userName', 'createdAt'])
+        && data.keys().hasOnly(['id', 'uid', 'userName', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 60
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAppConfig(data) {
+      return data is map
+        && data.keys().hasAll([
+          'announcement', 'maintenanceMode', 'xpMultiplier',
+          'enableExamSolver', 'enableDiscoverGames', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'announcement', 'maintenanceMode', 'xpMultiplier',
+          'enableExamSolver', 'enableDiscoverGames', 'updatedAt'
+        ])
+        && data.announcement is string && data.announcement.size() <= 240
+        && data.maintenanceMode is bool
+        && (data.xpMultiplier == 1 || data.xpMultiplier == 1.5 || data.xpMultiplier == 2)
+        && data.enableExamSolver is bool
+        && data.enableDiscoverGames is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data is map
+        && data.keys().hasAll(['uid', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'createdAt'])
+        && isValidId(data.uid)
+        && data.createdAt is timestamp;
+    }
+
+    // Startup connection test document
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Admin role directory
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isAdmin() && isValidAdminRecord(incoming()) && incoming().uid == uid && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // User Profiles, Saved Files & Study Plans Subcollections (no email or password stored)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid)
+        && isVerifiedUser()
+        && isOwner(uid)
+        && isValidUser(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().banned == false
+        && incoming().banReason == ''
+        && incoming().loginCount == 1
+        && (incoming().role == 'student' || isBootstrappedAdmin())
+        && incoming().createdAt == request.time
+        && incoming().lastLoginAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(uid)
+        && isVerifiedUser()
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'banned', 'banReason', 'role', 'xp', 'weeklySolved', 'weeklyChallengeClaimed', 'streakDays', 'name', 'grade', 'favoriteSubject', 'updatedAt'
+          ]))
+          ||
+          (
+            isOwner(uid)
+            && existing().banned == false
+            && incoming().role == existing().role
+            && incoming().banned == existing().banned
+            && incoming().banReason == existing().banReason
+            && (
+              (incoming().diff(existing()).affectedKeys().hasOnly(['loginCount', 'lastLoginAt', 'updatedAt', 'name'])
+                && incoming().loginCount == existing().loginCount + 1
+                && incoming().lastLoginAt == request.time)
+              ||
+              (incoming().diff(existing()).affectedKeys().hasOnly(['name', 'grade', 'favoriteSubject', 'updatedAt']))
+              ||
+              (incoming().diff(existing()).affectedKeys().hasOnly(['xp', 'weeklySolved', 'weeklyChallengeClaimed', 'streakDays', 'updatedAt'])
+                && incoming().xp >= existing().xp
+                && incoming().xp <= existing().xp + 500)
+            )
+          )
+        );
+
+      allow delete: if isValidId(uid) && isAdmin();
+
+      match /savedFiles/{fileId} {
+        allow get: if isValidId(uid) && isValidId(fileId) && (isOwner(uid) || isAdmin());
+        allow list: if isValidId(uid) && (isOwner(uid) || isAdmin());
+        allow create: if isValidId(uid)
+          && isValidId(fileId)
+          && isVerifiedUser()
+          && isOwner(uid)
+          && isValidSavedFile(incoming(), uid)
+          && incoming().id == fileId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(uid))
+          && (get(/databases/$(database)/documents/users/$(uid)).data.banned == false || isAdmin());
+        allow update: if isValidId(uid)
+          && isValidId(fileId)
+          && isVerifiedUser()
+          && isOwner(uid)
+          && isValidSavedFile(incoming(), uid)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'subject', 'category', 'status', 'editCount', 'sizeKb',
+            'content', 'fontFamily', 'headingColor', 'fontSize', 'hasCover',
+            'pageStyle', 'lineNumbers', 'note', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(uid))
+          && (get(/databases/$(database)/documents/users/$(uid)).data.banned == false || isAdmin());
+        allow delete: if isValidId(uid) && isValidId(fileId) && (isOwner(uid) || isAdmin());
+      }
+
+      match /studyPlans/{planId} {
+        allow get: if isValidId(uid) && isValidId(planId) && (isOwner(uid) || isAdmin());
+        allow list: if isOwner(uid) || isAdmin();
+        allow create: if isValidId(uid)
+          && isValidId(planId)
+          && isVerifiedUser()
+          && isOwner(uid)
+          && isValidStudyPlan(incoming(), uid)
+          && incoming().id == planId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(uid))
+          && (get(/databases/$(database)/documents/users/$(uid)).data.banned == false || isAdmin());
+        allow update: if isValidId(uid)
+          && isValidId(planId)
+          && isVerifiedUser()
+          && isOwner(uid)
+          && isValidStudyPlan(incoming(), uid)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'examDate', 'days', 'completedTaskIds', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(uid))
+          && (get(/databases/$(database)/documents/users/$(uid)).data.banned == false || isAdmin());
+        allow delete: if isValidId(uid) && isValidId(planId) && (isOwner(uid) || isAdmin());
+      }
+    }
+
+    // Shareable Friend Challenges & Participant Scoreboard Attempts
+    match /challenges/{challengeId} {
+      allow get: if isValidId(challengeId) && isSignedIn();
+      allow list: if isSignedIn() && (existing().creatorUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(challengeId)
+        && isVerifiedUser()
+        && isValidChallenge(incoming())
+        && incoming().id == challengeId
+        && incoming().creatorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.banned == false || isAdmin());
+      allow update: if false;
+      allow delete: if isValidId(challengeId) && (isAdmin() || (isVerifiedUser() && existing().creatorUid == request.auth.uid));
+
+      match /attempts/{attemptId} {
+        allow get: if isValidId(challengeId) && isValidId(attemptId) && isSignedIn();
+        allow list: if isSignedIn() && existing().challengeId == challengeId;
+        allow create: if isValidId(challengeId)
+          && isValidId(attemptId)
+          && isVerifiedUser()
+          && isOwner(attemptId)
+          && isValidChallengeAttempt(incoming(), challengeId, attemptId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/challenges/$(challengeId));
+        allow update: if isValidId(challengeId)
+          && isValidId(attemptId)
+          && isVerifiedUser()
+          && isOwner(attemptId)
+          && isValidChallengeAttempt(incoming(), challengeId, attemptId)
+          && incoming().id == existing().id
+          && incoming().uid == existing().uid
+          && incoming().challengeId == existing().challengeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['playerName', 'score', 'total', 'updatedAt'])
+          && exists(/databases/$(database)/documents/challenges/$(challengeId));
+        allow delete: if isValidId(challengeId) && isValidId(attemptId) && (isOwner(attemptId) || isAdmin());
+      }
+    }
+
+    // Public Leaderboard (username only, zero PII)
+    match /leaderboard/{uid} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isValidId(uid)
+        && isValidLeaderboardItem(incoming())
+        && incoming().uid == uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && isOwner(uid)
+            && exists(/databases/$(database)/documents/users/$(uid))
+            && get(/databases/$(database)/documents/users/$(uid)).data.banned == false
+          )
+        );
+      allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
+    }
+
+    // Global Persistent Metrics (real totalLogins & totalUsers)
+    match /metrics/platform {
+      allow get: if isSignedIn();
+      allow create: if isValidMetrics(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isVerifiedUser() && incoming().totalLogins == 1 && incoming().totalUsers == 1)
+        );
+      allow update: if isValidMetrics(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['totalLogins', 'totalUsers', 'updatedAt'])
+            && incoming().totalLogins >= existing().totalLogins
+            && incoming().totalLogins <= existing().totalLogins + 1
+            && incoming().totalUsers >= existing().totalUsers
+            && incoming().totalUsers <= existing().totalUsers + 1
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Real Sign-In History (username only, zero email)
+    match /loginLogs/{logId} {
+      allow get: if isValidId(logId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow create: if isValidId(logId)
+        && isVerifiedUser()
+        && isValidLoginEvent(incoming())
+        && incoming().id == logId
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    // Public App Configuration
+    match /appConfig/public {
+      allow get: if true;
+      allow create, update: if isAdmin()
+        && isValidAppConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

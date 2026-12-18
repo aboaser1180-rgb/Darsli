@@ -1,0 +1,492 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated student or admin profile identified by username only (no email or password stored in Firestore)",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "grade": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "favoriteSubject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "xp": {
+          "type": "integer"
+        },
+        "weeklySolved": {
+          "type": "integer"
+        },
+        "weeklyTarget": {
+          "type": "integer"
+        },
+        "weeklyChallengeClaimed": {
+          "type": "boolean"
+        },
+        "streakDays": {
+          "type": "integer"
+        },
+        "loginCount": {
+          "type": "integer"
+        },
+        "banned": {
+          "type": "boolean"
+        },
+        "banReason": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "role": {
+          "type": "string",
+          "enum": ["student", "admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "grade",
+        "favoriteSubject",
+        "xp",
+        "weeklySolved",
+        "weeklyTarget",
+        "weeklyChallengeClaimed",
+        "streakDays",
+        "loginCount",
+        "banned",
+        "banReason",
+        "role",
+        "createdAt",
+        "lastLoginAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardItem": {
+      "title": "LeaderboardItem",
+      "description": "Public non-PII leaderboard score entry showing username only",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "xp": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "name", "xp", "updatedAt"]
+    },
+    "SavedFileDoc": {
+      "title": "SavedFileDoc",
+      "description": "Student saved homework, summary, or exam file with formatting preferences",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "category": {
+          "type": "string",
+          "enum": ["واجب", "ملخص", "اختبار"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["تم الحفظ", "قيد المراجعة"]
+        },
+        "editCount": {
+          "type": "integer"
+        },
+        "sizeKb": {
+          "type": "integer"
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 50000
+        },
+        "fontFamily": {
+          "type": "string",
+          "enum": ["ibm", "cairo", "tajawal", "amiri", "code"]
+        },
+        "headingColor": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "fontSize": {
+          "type": "integer"
+        },
+        "hasCover": {
+          "type": "boolean"
+        },
+        "pageStyle": {
+          "type": "string",
+          "enum": ["plain", "lined", "grid", "academic"]
+        },
+        "lineNumbers": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "subject",
+        "category",
+        "status",
+        "editCount",
+        "sizeKb",
+        "content",
+        "fontFamily",
+        "headingColor",
+        "fontSize",
+        "hasCover",
+        "pageStyle",
+        "lineNumbers",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlatformMetrics": {
+      "title": "PlatformMetrics",
+      "description": "Global persistent login and user counters",
+      "type": "object",
+      "properties": {
+        "totalLogins": {
+          "type": "integer"
+        },
+        "totalUsers": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["totalLogins", "totalUsers", "updatedAt"]
+    },
+    "LoginEvent": {
+      "title": "LoginEvent",
+      "description": "Individual real Firebase Auth sign-in log event storing username only (never email)",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "uid", "userName", "createdAt"]
+    },
+    "PublicAppConfig": {
+      "title": "PublicAppConfig",
+      "description": "Admin-managed public platform settings",
+      "type": "object",
+      "properties": {
+        "announcement": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "maintenanceMode": {
+          "type": "boolean"
+        },
+        "xpMultiplier": {
+          "type": "number"
+        },
+        "enableExamSolver": {
+          "type": "boolean"
+        },
+        "enableDiscoverGames": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "announcement",
+        "maintenanceMode",
+        "xpMultiplier",
+        "enableExamSolver",
+        "enableDiscoverGames",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Explicit admin membership record",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "FriendChallenge": {
+      "title": "FriendChallenge",
+      "description": "Shareable 5-question quiz challenge created from a lesson or saved file",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "questions": {
+          "type": "array",
+          "description": "Bounded array (1 to 10) of multiple-choice QuizQuestion maps"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "creatorUid", "creatorName", "title", "subject", "questions", "createdAt"]
+    },
+    "ChallengeAttempt": {
+      "title": "ChallengeAttempt",
+      "description": "Participant score attempt for a FriendChallenge (document ID matches uid)",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "challengeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "score": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "uid", "challengeId", "playerName", "score", "total", "createdAt", "updatedAt"]
+    },
+    "StudyPlanDoc": {
+      "title": "StudyPlanDoc",
+      "description": "AI-generated day-by-day study schedule linked to saved files with persistent completion tracking",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "examDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "days": {
+          "type": "array",
+          "description": "Bounded array (1 to 30) of StudyPlanDay objects"
+        },
+        "completedTaskIds": {
+          "type": "array",
+          "description": "Bounded array (up to 150) of completed task IDs"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "title", "examDate", "days", "completedTaskIds", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles (username only, no email), real login counts, and moderation state"
+    },
+    "/users/{uid}/savedFiles/{fileId}": {
+      "schema": { "$ref": "#/entities/SavedFileDoc" },
+      "description": "Private saved homework, summaries, and exam solutions per user"
+    },
+    "/users/{uid}/studyPlans/{planId}": {
+      "schema": { "$ref": "#/entities/StudyPlanDoc" },
+      "description": "Private smart study plans and task completion state per user"
+    },
+    "/challenges/{challengeId}": {
+      "schema": { "$ref": "#/entities/FriendChallenge" },
+      "description": "Shareable friend quiz challenges accessible via challenge ID"
+    },
+    "/challenges/{challengeId}/attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/ChallengeAttempt" },
+      "description": "Scoreboard attempts submitted by players for a specific challenge"
+    },
+    "/leaderboard/{uid}": {
+      "schema": { "$ref": "#/entities/LeaderboardItem" },
+      "description": "Public non-PII leaderboard entries (username only)"
+    },
+    "/metrics/platform": {
+      "schema": { "$ref": "#/entities/PlatformMetrics" },
+      "description": "Aggregate persistent login and user counts"
+    },
+    "/loginLogs/{logId}": {
+      "schema": { "$ref": "#/entities/LoginEvent" },
+      "description": "Audit trail of real Firebase Auth sign-ins (username only, no email)"
+    },
+    "/appConfig/public": {
+      "schema": { "$ref": "#/entities/PublicAppConfig" },
+      "description": "Public platform announcement and feature toggles managed by admin"
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin role directory"
+    }
+  }
+}

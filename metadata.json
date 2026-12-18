@@ -1,0 +1,6 @@
+{
+  "name": "درسلي",
+  "description": "تطبيق درسلي الذكي للطلاب — افهم دروسك خطوة بخطوة، حل واجباتك واختباراتك، واحفظ ملفاتك وتابع رحلتك الدراسية.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
