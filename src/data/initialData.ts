@@ -1,7 +1,6 @@
 import type {
   Achievement,
   JourneyStage,
-  LeaderboardEntry,
   SavedFile,
   StudentProfile,
 } from "../types";
@@ -85,10 +84,4 @@ export const JOURNEY_STAGES: JourneyStage[] = [
     subtitle: "إتقان الفهم خطوة بخطوة ومساعدة زملائك",
     xpRequired: 2400,
   },
-];
-
-export const BASE_LEADERBOARD: LeaderboardEntry[] = [
-  { id: "lb-sara", name: "سارة", xp: 3200 },
-  { id: "lb-ahmed", name: "أحمد", xp: 2900 },
-  { id: "lb-kareem", name: "كريم", xp: 2600 },
 ];

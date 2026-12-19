@@ -69,54 +69,7 @@ interface ManagedUser {
   createdAt: string;
 }
 
-const nowIso = new Date().toISOString();
-const managedUsers = new Map<string, ManagedUser>([
-  [
-    "lb-sara",
-    {
-      id: "lb-sara",
-      name: "سارة",
-      grade: "الثالث الثانوي",
-      favoriteSubject: "الرياضيات",
-      xp: 3200,
-      weeklySolved: 9,
-      banned: false,
-      banReason: "",
-      lastSeenAt: nowIso,
-      createdAt: nowIso,
-    },
-  ],
-  [
-    "lb-ahmed",
-    {
-      id: "lb-ahmed",
-      name: "أحمد",
-      grade: "الثاني الثانوي",
-      favoriteSubject: "الفيزياء",
-      xp: 2900,
-      weeklySolved: 8,
-      banned: false,
-      banReason: "",
-      lastSeenAt: nowIso,
-      createdAt: nowIso,
-    },
-  ],
-  [
-    "lb-kareem",
-    {
-      id: "lb-kareem",
-      name: "كريم",
-      grade: "الثالث الثانوي",
-      favoriteSubject: "البرمجة والحاسب",
-      xp: 2600,
-      weeklySolved: 7,
-      banned: false,
-      banReason: "",
-      lastSeenAt: nowIso,
-      createdAt: nowIso,
-    },
-  ],
-]);
+const managedUsers = new Map<string, ManagedUser>();
 const deletedUserIds = new Set<string>();
 
 function sanitizeUserId(raw: unknown): string {
@@ -168,6 +121,61 @@ function recordActivity(
   }
 }
 
+const OWNER_ADMIN_EMAIL =
+  process.env.ADMIN_OWNER_EMAIL?.trim().toLowerCase() || "aboaser1180@gmail.com";
+
+function getFirebaseWebApiKey(): string {
+  const fromEnv = process.env.FIREBASE_API_KEY?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const cfgPath = path.join(__dirname, "firebase-applet-config.json");
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as { apiKey?: string };
+      if (typeof parsed.apiKey === "string" && parsed.apiKey.trim()) {
+        return parsed.apiKey.trim();
+      }
+    }
+  } catch {
+    // Ignore config read errors
+  }
+  return "";
+}
+
+async function verifyOwnerFirebaseIdToken(
+  idToken: string
+): Promise<{ ok: boolean; reason?: string }> {
+  const apiKey = getFirebaseWebApiKey();
+  if (!apiKey) {
+    return { ok: false, reason: "إعدادات التحقق من حساب المالك غير متوفرة على الخادم." };
+  }
+  try {
+    const resp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    if (!resp.ok) {
+      return { ok: false, reason: "انتهت صلاحية جلسة Google أو أن الرمز غير صالح." };
+    }
+    const data = (await resp.json()) as {
+      users?: Array<{ email?: string; emailVerified?: boolean }>;
+    };
+    const user = data.users?.[0];
+    if (!user || !user.email || user.emailVerified !== true) {
+      return { ok: false, reason: "يجب أن يكون البريد الإلكتروني في حساب Google موثّقاً." };
+    }
+    if (user.email.trim().toLowerCase() !== OWNER_ADMIN_EMAIL) {
+      return { ok: false, reason: "هذا الحساب ليس حساب مالك الموقع المصرح له." };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, reason: "تعذر التواصل مع خدمة التحقق من حساب Google." };
+  }
+}
+
 function getEnvAdminPasscode(): string {
   const raw = process.env.ADMIN_PASSCODE?.trim() || "";
   if (!raw || raw === "MY_ADMIN_PASSCODE") return "";
@@ -181,15 +189,20 @@ function hashPasswordScrypt(password: string): string {
 }
 
 function verifySecretEqual(a: string, b: string): boolean {
-  const digestA = crypto.createHash("sha256").update(a).digest();
-  const digestB = crypto.createHash("sha256").update(b).digest();
+  const digestA = crypto.createHash("sha256").update(a, "utf8").digest();
+  const digestB = crypto.createHash("sha256").update(b, "utf8").digest();
   return crypto.timingSafeEqual(digestA, digestB);
 }
 
 function verifyAdminPassword(candidate: string): boolean {
+  const trimmed = candidate.trim();
+  if (!trimmed) return false;
   const envPasscode = getEnvAdminPasscode();
   if (envPasscode) {
-    return verifySecretEqual(candidate, envPasscode);
+    return (
+      verifySecretEqual(candidate, envPasscode) ||
+      verifySecretEqual(trimmed, envPasscode)
+    );
   }
   if (!claimedPasswordHash) return false;
   const parts = claimedPasswordHash.split(":");
@@ -649,6 +662,38 @@ async function startServer() {
     clearFailedAttempts(ip);
     const token = createAdminToken();
     recordActivity("admin", "الأمان", "تسجيل دخول ناجح إلى لوحة المدير", "success");
+    res.json({ ok: true, token });
+  });
+
+  // Server-verified owner login via Firebase ID token (for forgotten password recovery)
+  app.post("/api/admin/owner-login", async (req, res) => {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(ip).allowed) {
+      res.status(429).json({
+        error: "تم تجاوز عدد محاولات الدخول الخاطئة. يرجى الانتظار 15 دقيقة.",
+      });
+      return;
+    }
+
+    const idToken = typeof req.body?.idToken === "string" ? req.body.idToken.trim() : "";
+    if (!idToken) {
+      res.status(400).json({ error: "رمز توثيق Google مفقود." });
+      return;
+    }
+
+    const verification = await verifyOwnerFirebaseIdToken(idToken);
+    if (!verification.ok) {
+      registerFailedAttempt(ip);
+      recordActivity("admin", "الأمان", "محاولة دخول مالك غير مصرح بها", "error");
+      res.status(403).json({
+        error: verification.reason || "هذا الحساب غير مصرح له بالدخول كمالك للموقع.",
+      });
+      return;
+    }
+
+    clearFailedAttempts(ip);
+    const token = createAdminToken();
+    recordActivity("admin", "الأمان", "دخول مالك الموقع عبر حساب Google الموثّق", "success");
     res.json({ ok: true, token });
   });
 

@@ -99,6 +99,21 @@ function formatDateTime(iso: string): string {
   }
 }
 
+async function safeParseJson<T>(res: Response): Promise<T> {
+  const contentType = res.headers.get("content-type") || "";
+  if (!contentType.includes("application/json")) {
+    throw new Error(
+      "خدمة دخول المدير غير متاحة على هذه الاستضافة. يرجى فتح الموقع من الرابط الأساسي الذي يعمل عليه الخادم."
+    );
+  }
+  const text = await res.text();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error("استلم التطبيق استجابة غير صالحة من الخادم. يرجى المحاولة مجدداً.");
+  }
+}
+
 export function AdminPage({
   adminToken,
   onSetAdminToken,
@@ -119,6 +134,8 @@ export function AdminPage({
   const [confirmPasswordInput, setConfirmPasswordInput] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [ownerLoginSubmitting, setOwnerLoginSubmitting] = useState(false);
+  const [showForgotHelp, setShowForgotHelp] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [dashboard, setDashboard] = useState<AdminDashboardData | null>(null);
@@ -173,11 +190,18 @@ export function AdminPage({
     setStatusLoading(true);
     try {
       const res = await fetch("/api/admin/status");
-      const data = await res.json();
+      const data = await safeParseJson<{
+        needsSetup?: boolean;
+        envConfigured?: boolean;
+      }>(res);
       setNeedsSetup(Boolean(data.needsSetup));
       setEnvConfigured(Boolean(data.envConfigured));
-    } catch {
-      setAuthError("تعذر الاتصال بالخادم للتحقق من حالة لوحة المدير.");
+    } catch (err) {
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : "تعذر الاتصال بالخادم للتحقق من حالة لوحة المدير."
+      );
     } finally {
       setStatusLoading(false);
     }
@@ -197,7 +221,7 @@ export function AdminPage({
           setAuthError("انتهت صلاحية الجلسة. يرجى إدخال كلمة السر مجدداً.");
           return;
         }
-        const data = (await res.json()) as AdminDashboardData & { error?: string };
+        const data = await safeParseJson<AdminDashboardData & { error?: string }>(res);
         if (!res.ok) {
           throw new Error(data.error || "تعذر تحميل بيانات لوحة التحكم.");
         }
@@ -266,7 +290,7 @@ export function AdminPage({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password: passwordInput }),
       });
-      const data = await res.json();
+      const data = await safeParseJson<{ token: string; error?: string }>(res);
       if (!res.ok) {
         throw new Error(data.error || "تعذر إعداد كلمة السر.");
       }
@@ -296,7 +320,7 @@ export function AdminPage({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password: passwordInput }),
       });
-      const data = await res.json();
+      const data = await safeParseJson<{ token: string; error?: string }>(res);
       if (!res.ok) {
         throw new Error(data.error || "كلمة السر غير صحيحة.");
       }
@@ -306,6 +330,41 @@ export function AdminPage({
       setAuthError(err instanceof Error ? err.message : "تعذر تسجيل الدخول.");
     } finally {
       setAuthSubmitting(false);
+    }
+  };
+
+  const handleOwnerGoogleLogin = async () => {
+    setAuthError(null);
+    setOwnerLoginSubmitting(true);
+    try {
+      let targetUser = firebaseUser;
+      if (
+        !targetUser ||
+        !targetUser.emailVerified ||
+        targetUser.email?.toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+      ) {
+        const result = await signInWithPopup(auth, googleProvider);
+        targetUser = result.user;
+      }
+      const idToken = await targetUser.getIdToken(true);
+      const res = await fetch("/api/admin/owner-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken }),
+      });
+      const data = await safeParseJson<{ token: string; error?: string }>(res);
+      if (!res.ok) {
+        throw new Error(data.error || "هذا الحساب غير مصرح له بالدخول كمالك للموقع.");
+      }
+      setPasswordInput("");
+      setShowForgotHelp(false);
+      onSetAdminToken(data.token);
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : "تعذر التحقق من حساب Google الخاص بالمالك."
+      );
+    } finally {
+      setOwnerLoginSubmitting(false);
     }
   };
 
@@ -344,7 +403,7 @@ export function AdminPage({
         handleLogout();
         return;
       }
-      const data = await res.json();
+      const data = await safeParseJson<{ config: PlatformConfig; error?: string }>(res);
       if (!res.ok) throw new Error(data.error || "تعذر حفظ الإعدادات.");
 
       if (isAdminSessionVerified) {
@@ -408,7 +467,7 @@ export function AdminPage({
         },
         body: JSON.stringify({ currentPassword: currentPwd, newPassword: newPwd }),
       });
-      const data = await res.json();
+      const data = await safeParseJson<{ ok?: boolean; error?: string }>(res);
       if (!res.ok) throw new Error(data.error || "تعذر تحديث كلمة السر.");
       setCurrentPwd("");
       setNewPwd("");
@@ -567,6 +626,7 @@ export function AdminPage({
 
           {!statusLoading && (
             <form
+              noValidate
               onSubmit={needsSetup ? handleSetupSubmit : handleLoginSubmit}
               className="space-y-4"
             >
@@ -581,17 +641,21 @@ export function AdminPage({
                   <input
                     id="admin-password-input"
                     type={showPassword ? "text" : "password"}
+                    dir="ltr"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     autoComplete={needsSetup ? "new-password" : "current-password"}
                     value={passwordInput}
                     onChange={(e) => setPasswordInput(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full min-h-[48px] pr-4 pl-12 py-2.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full min-h-[48px] pl-4 pr-12 py-2.5 text-left rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((s) => !s)}
                     aria-label={showPassword ? "إخفاء كلمة السر" : "إظهار كلمة السر"}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -609,18 +673,22 @@ export function AdminPage({
                   <input
                     id="admin-password-confirm"
                     type={showPassword ? "text" : "password"}
+                    dir="ltr"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     autoComplete="new-password"
                     value={confirmPasswordInput}
                     onChange={(e) => setConfirmPasswordInput(e.target.value)}
                     placeholder="أعد كتابة كلمة السر"
-                    className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full min-h-[48px] px-4 py-2.5 text-left rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
               )}
 
               <button
                 type="submit"
-                disabled={authSubmitting}
+                disabled={authSubmitting || ownerLoginSubmitting}
                 className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-gradient-to-l from-[#3B82F6] to-[#1D4ED8] hover:from-[#2563EB] hover:to-[#1E40AF] disabled:opacity-60 text-white font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 shadow-md shadow-blue-500/20 cursor-pointer transition-all"
               >
                 <Unlock className="w-4 h-4" />
@@ -632,6 +700,58 @@ export function AdminPage({
                     : "دخول المدير"}
                 </span>
               </button>
+
+              {!needsSetup && (
+                <div className="space-y-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={authSubmitting || ownerLoginSubmitting}
+                    onClick={handleOwnerGoogleLogin}
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-60 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <LogIn className="w-4 h-4" />
+                    <span>
+                      {ownerLoginSubmitting
+                        ? "جاري التحقق من حساب المالك..."
+                        : "دخول مباشر للمالك بحساب Google"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowForgotHelp((v) => !v)}
+                    className="w-full text-center text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline py-1 cursor-pointer inline-flex items-center justify-center gap-1.5"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>{showForgotHelp ? "إخفاء تعليمات كلمة السر" : "نسيت كلمة السر؟ / طريقة تعديلها"}</span>
+                  </button>
+
+                  {showForgotHelp && (
+                    <div className="rounded-2xl bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/70 p-4 text-xs sm:text-sm text-slate-700 dark:text-slate-200 space-y-2 leading-relaxed">
+                      <p className="font-extrabold text-slate-900 dark:text-slate-100">
+                        أين تُحفظ كلمة سر المدير وكيف تعدّلها؟
+                      </p>
+                      <p>
+                        {envConfigured
+                          ? "كلمة السر محفوظة في إعدادات الخادم السرية باسم "
+                          : "كلمة السر محفوظة مؤقتاً في ذاكرة الخادم حتى تضبط المتغير السري "}
+                        <code dir="ltr" className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-blue-200 dark:border-slate-700 font-code text-xs">
+                          ADMIN_PASSCODE
+                        </code>
+                        {" "}وليست موجودة في كود الواجهة أو قاعدة البيانات.
+                      </p>
+                      <p>
+                        لتغييرها: افتح <strong dir="ltr">Settings &gt; Secrets</strong>، عدّل قيمة{" "}
+                        <code dir="ltr" className="font-code text-xs">ADMIN_PASSCODE</code>{" "}
+                        إلى أي كلمة سر تريدها (تقبل جميع الحروف والأرقام والرموز)، ثم أعد تشغيل أو نشر التطبيق.
+                      </p>
+                      <p>
+                        ويمكنك حالياً استخدام زر <strong>دخول مباشر للمالك بحساب Google</strong> أعلاه للوصول الفوري إلى اللوحة.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
             </form>
           )}
 
@@ -1218,22 +1338,30 @@ export function AdminPage({
                 <code dir="ltr">ADMIN_PASSCODE</code> في إعدادات المشروع.
               </p>
             ) : (
-              <form onSubmit={handleChangePassword} className="space-y-3">
+              <form noValidate onSubmit={handleChangePassword} className="space-y-3">
                 <input
                   type="password"
+                  dir="ltr"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   autoComplete="current-password"
                   value={currentPwd}
                   onChange={(e) => setCurrentPwd(e.target.value)}
                   placeholder="كلمة السر الحالية"
-                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100"
+                  className="w-full min-h-[42px] px-3.5 py-2 text-left rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100"
                 />
                 <input
                   type="password"
+                  dir="ltr"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   autoComplete="new-password"
                   value={newPwd}
                   onChange={(e) => setNewPwd(e.target.value)}
                   placeholder="كلمة السر الجديدة (8 أحرف فأكثر)"
-                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100"
+                  className="w-full min-h-[42px] px-3.5 py-2 text-left rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100"
                 />
                 {pwdError && <p className="text-xs text-red-600 dark:text-red-400">{pwdError}</p>}
                 {pwdMsg && <p className="text-xs text-emerald-600 dark:text-emerald-400">{pwdMsg}</p>}

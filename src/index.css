@@ -44,3 +44,17 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Hide externally injected Netlify badges if present in the DOM */
+iframe[src*="netlify"],
+[class*="netlify-badge"],
+[id*="netlify"],
+a[href*="netlify.com"],
+[aria-label*="Powered by Netlify" i],
+[title*="Powered by Netlify" i] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+

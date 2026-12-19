@@ -12,7 +12,6 @@ import { ShareSiteModal } from "./components/ShareSiteModal";
 import { FriendChallengeModal } from "./components/StudyToolsModals";
 import { TopBar } from "./components/TopBar";
 import {
-  BASE_LEADERBOARD,
   INITIAL_ACHIEVEMENTS,
   INITIAL_SAVED_FILES,
   INITIAL_STUDENT,
@@ -184,6 +183,7 @@ export default function App() {
   }>({ banned: false, banReason: "" });
 
   const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
 
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
@@ -294,7 +294,7 @@ export default function App() {
         setStudent(loadGuestStudent());
         setUserRole("student");
         setSavedFiles(loadGuestFiles());
-        setLeaderboardEntries(BASE_LEADERBOARD);
+        setLeaderboardEntries([]);
         setAccessState({ banned: false, banReason: "" });
       }
       setAuthReady(true);
@@ -537,6 +537,22 @@ export default function App() {
     }
   };
 
+  const handleRefreshLeaderboard = useCallback(async () => {
+    if (!firebaseUser) {
+      setLeaderboardEntries([]);
+      return;
+    }
+    setLeaderboardLoading(true);
+    try {
+      const lb = await fetchLeaderboardFromFirestore();
+      setLeaderboardEntries(lb);
+    } catch {
+      // Keep existing leaderboard rows if refresh fails transiently
+    } finally {
+      setLeaderboardLoading(false);
+    }
+  }, [firebaseUser]);
+
   // Auth Readiness Gate
   if (!authReady) {
     return (
@@ -675,10 +691,12 @@ export default function App() {
                 student={student}
                 achievements={achievements}
                 leaderboardEntries={leaderboardEntries}
+                leaderboardLoading={leaderboardLoading}
                 savedFiles={savedFiles}
                 currentUserId={firebaseUser?.uid}
                 adminToken={adminToken}
                 isAuthenticated={Boolean(firebaseUser)}
+                authSubmitting={authSubmitting}
                 onStartChallenge={() => handleNavigate("ask")}
                 onClaimWeeklyReward={handleClaimWeeklyReward}
                 onOpenSavedFile={(fileId) => {
@@ -687,6 +705,9 @@ export default function App() {
                 }}
                 onRewardXp={handleRewardXp}
                 onNavigate={handleNavigate}
+                onGoogleSignIn={handleGoogleSignIn}
+                onRefreshLeaderboard={handleRefreshLeaderboard}
+                onShareSite={() => setShareModalOpen(true)}
               />
             )}
 
