@@ -1,4 +1,5 @@
 import { signInWithPopup, signOut, type User } from "firebase/auth";
+import { doc, getDoc } from "firebase/firestore";
 import {
   Activity,
   AlertTriangle,
@@ -7,8 +8,6 @@ import {
   Check,
   Clock,
   Download,
-  Eye,
-  EyeOff,
   Home,
   KeyRound,
   Lock,
@@ -21,12 +20,11 @@ import {
   Sliders,
   Sparkles,
   Trash2,
-  Unlock,
   UserCheck,
   Users,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from "../firebase";
+import { auth, BOOTSTRAPPED_ADMIN_EMAIL, db, googleProvider } from "../firebase";
 import {
   adminSetUserXpInFirestore,
   banUserInFirestore,
@@ -99,18 +97,13 @@ function formatDateTime(iso: string): string {
   }
 }
 
-async function safeParseJson<T>(res: Response): Promise<T> {
+async function tryParseJson<T>(res: Response): Promise<T | null> {
   const contentType = res.headers.get("content-type") || "";
-  if (!contentType.includes("application/json")) {
-    throw new Error(
-      "خدمة دخول المدير غير متاحة على هذه الاستضافة. يرجى فتح الموقع من الرابط الأساسي الذي يعمل عليه الخادم."
-    );
-  }
-  const text = await res.text();
+  if (!contentType.includes("application/json")) return null;
   try {
-    return JSON.parse(text) as T;
+    return (await res.json()) as T;
   } catch {
-    throw new Error("استلم التطبيق استجابة غير صالحة من الخادم. يرجى المحاولة مجدداً.");
+    return null;
   }
 }
 
@@ -126,17 +119,10 @@ export function AdminPage({
   onUsersChanged,
   onNavigate,
 }: AdminPageProps) {
-  const [statusLoading, setStatusLoading] = useState(true);
-  const [needsSetup, setNeedsSetup] = useState(false);
-  const [envConfigured, setEnvConfigured] = useState(false);
-
-  const [passwordInput, setPasswordInput] = useState("");
-  const [confirmPasswordInput, setConfirmPasswordInput] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [authSubmitting, setAuthSubmitting] = useState(false);
-  const [ownerLoginSubmitting, setOwnerLoginSubmitting] = useState(false);
-  const [showForgotHelp, setShowForgotHelp] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [checkingAdminRole, setCheckingAdminRole] = useState(false);
+  const [hasFirestoreAdminDoc, setHasFirestoreAdminDoc] = useState(false);
 
   const [dashboard, setDashboard] = useState<AdminDashboardData | null>(null);
   const [dashLoading, setDashLoading] = useState(false);
@@ -161,75 +147,57 @@ export function AdminPage({
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const [xpInput, setXpInput] = useState(String(student.xp));
-  const [currentPwd, setCurrentPwd] = useState("");
-  const [newPwd, setNewPwd] = useState("");
-  const [pwdMsg, setPwdMsg] = useState<string | null>(null);
-  const [pwdError, setPwdError] = useState<string | null>(null);
 
   const [userSearch, setUserSearch] = useState("");
   const [userFilter, setUserFilter] = useState<"all" | "active" | "banned">("all");
   const [banReasonDraft, setBanReasonDraft] = useState("");
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
 
-  const isAdminSessionVerified = Boolean(
+  const isBootstrappedOwner = Boolean(
     firebaseUser &&
       firebaseUser.emailVerified &&
-      firebaseUser.email === BOOTSTRAPPED_ADMIN_EMAIL
+      firebaseUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
   );
+  const isAdminSessionVerified = isBootstrappedOwner || hasFirestoreAdminDoc;
+  const canAccessDashboard = isAdminSessionVerified || Boolean(adminToken);
 
   useEffect(() => {
     setXpInput(String(student.xp));
   }, [student.xp]);
+
+  useEffect(() => {
+    let active = true;
+    if (!firebaseUser || isBootstrappedOwner || !firebaseUser.emailVerified) {
+      setHasFirestoreAdminDoc(false);
+      setCheckingAdminRole(false);
+      return;
+    }
+    setCheckingAdminRole(true);
+    getDoc(doc(db, "admins", firebaseUser.uid))
+      .then((snap) => {
+        if (active) setHasFirestoreAdminDoc(snap.exists());
+      })
+      .catch(() => {
+        if (active) setHasFirestoreAdminDoc(false);
+      })
+      .finally(() => {
+        if (active) setCheckingAdminRole(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [firebaseUser, isBootstrappedOwner]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 2600);
   };
 
-  const fetchStatus = useCallback(async () => {
-    setStatusLoading(true);
-    try {
-      const res = await fetch("/api/admin/status");
-      const data = await safeParseJson<{
-        needsSetup?: boolean;
-        envConfigured?: boolean;
-      }>(res);
-      setNeedsSetup(Boolean(data.needsSetup));
-      setEnvConfigured(Boolean(data.envConfigured));
-    } catch (err) {
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : "تعذر الاتصال بالخادم للتحقق من حالة لوحة المدير."
-      );
-    } finally {
-      setStatusLoading(false);
-    }
-  }, []);
-
   const fetchDashboard = useCallback(
-    async (token: string) => {
+    async (token?: string | null) => {
       setDashLoading(true);
       setDashError(null);
       try {
-        const res = await fetch("/api/admin/dashboard", {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (res.status === 401) {
-          onSetAdminToken(null);
-          setDashboard(null);
-          setAuthError("انتهت صلاحية الجلسة. يرجى إدخال كلمة السر مجدداً.");
-          return;
-        }
-        const data = await safeParseJson<AdminDashboardData & { error?: string }>(res);
-        if (!res.ok) {
-          throw new Error(data.error || "تعذر تحميل بيانات لوحة التحكم.");
-        }
-        setDashboard(data);
-        setDraftConfig(data.config);
-        setEnvConfigured(data.envConfigured);
-        onConfigUpdated(data.config);
-
         if (isAdminSessionVerified) {
           const cloudData = await fetchAdminFirestoreData();
           setCloudUsers(cloudData.users);
@@ -240,24 +208,93 @@ export function AdminPage({
             onConfigUpdated(cloudData.config);
           }
         }
+
+        const activeToken = token ?? adminToken;
+        if (activeToken) {
+          try {
+            const res = await fetch("/api/admin/dashboard", {
+              headers: { Authorization: `Bearer ${activeToken}` },
+            });
+            if (res.status === 401) {
+              onSetAdminToken(null);
+              setDashboard(null);
+            } else if (res.ok) {
+              const data = await tryParseJson<AdminDashboardData>(res);
+              if (data) {
+                setDashboard(data);
+                if (!isAdminSessionVerified) {
+                  setDraftConfig(data.config);
+                  onConfigUpdated(data.config);
+                }
+              }
+            }
+          } catch {
+            // Optional server stats unavailable on static hosts; Firestore stays active
+          }
+        }
       } catch (err) {
-        setDashError(err instanceof Error ? err.message : "حدث خطأ أثناء تحميل البيانات.");
+        setDashError(
+          err instanceof Error
+            ? err.message
+            : "حدث خطأ أثناء تحميل بيانات لوحة التحكم من Firebase."
+        );
       } finally {
         setDashLoading(false);
       }
     },
-    [isAdminSessionVerified, onConfigUpdated, onSetAdminToken]
+    [adminToken, isAdminSessionVerified, onConfigUpdated, onSetAdminToken]
   );
 
   useEffect(() => {
-    fetchStatus();
-  }, [fetchStatus]);
-
-  useEffect(() => {
-    if (adminToken) {
-      fetchDashboard(adminToken);
+    if (canAccessDashboard) {
+      void fetchDashboard(adminToken);
     }
-  }, [adminToken, fetchDashboard]);
+  }, [adminToken, canAccessDashboard, fetchDashboard]);
+
+  const handleFirebaseAdminSignIn = async () => {
+    setAuthError(null);
+    setAuthSubmitting(true);
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      const user = result.user;
+      const isOwner =
+        Boolean(user.emailVerified) &&
+        user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+
+      if (!isOwner) {
+        let isListedAdmin = false;
+        if (user.emailVerified) {
+          try {
+            const adminSnap = await getDoc(doc(db, "admins", user.uid));
+            isListedAdmin = adminSnap.exists();
+          } catch {
+            isListedAdmin = false;
+          }
+        }
+        if (!isListedAdmin) {
+          setAuthError("هذا الحساب غير مصرح له بالدخول كمدير. سجّل دخولك بحساب مالك الموقع.");
+        }
+      }
+    } catch (err) {
+      const code =
+        typeof err === "object" && err && "code" in err
+          ? String((err as { code?: unknown }).code || "")
+          : "";
+      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+        setAuthError("تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية.");
+      } else if (code === "auth/unauthorized-domain") {
+        setAuthError(
+          "هذا النطاق غير مضاف بعد في Firebase Authentication. أضف رابط موقعك في Authorized domains داخل لوحة Firebase ثم حاول مجدداً."
+        );
+      } else if (code === "auth/popup-blocked") {
+        setAuthError("المتصفح منع النافذة المنبثقة. اسمح بالنوافذ المنبثقة وحاول مرة أخرى.");
+      } else {
+        setAuthError("تعذر تسجيل الدخول عبر Firebase Authentication. حاول مرة أخرى.");
+      }
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
 
   const handleVerifyAdminSession = async () => {
     setDashError(null);
@@ -265,106 +302,9 @@ export function AdminPage({
     try {
       await signInWithPopup(auth, googleProvider);
     } catch {
-      setDashError("تعذر إتمام توثيق جلسة المدير.");
+      setDashError("تعذر إتمام توثيق جلسة المدير عبر Firebase.");
     } finally {
       setVerifyingAdminSession(false);
-    }
-  };
-
-  const handleSetupSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    if (passwordInput.length < 8) {
-      setAuthError("يجب أن تتكون كلمة السر من 8 أحرف على الأقل.");
-      return;
-    }
-    if (passwordInput !== confirmPasswordInput) {
-      setAuthError("كلمتا السر غير متطابقتين.");
-      return;
-    }
-
-    setAuthSubmitting(true);
-    try {
-      const res = await fetch("/api/admin/setup", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password: passwordInput }),
-      });
-      const data = await safeParseJson<{ token: string; error?: string }>(res);
-      if (!res.ok) {
-        throw new Error(data.error || "تعذر إعداد كلمة السر.");
-      }
-      setPasswordInput("");
-      setConfirmPasswordInput("");
-      setNeedsSetup(false);
-      onSetAdminToken(data.token);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : "حدث خطأ غير متوقع.");
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
-
-  const handleLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    if (!passwordInput) {
-      setAuthError("يرجى إدخال كلمة سر المدير.");
-      return;
-    }
-
-    setAuthSubmitting(true);
-    try {
-      const res = await fetch("/api/admin/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password: passwordInput }),
-      });
-      const data = await safeParseJson<{ token: string; error?: string }>(res);
-      if (!res.ok) {
-        throw new Error(data.error || "كلمة السر غير صحيحة.");
-      }
-      setPasswordInput("");
-      onSetAdminToken(data.token);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : "تعذر تسجيل الدخول.");
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
-
-  const handleOwnerGoogleLogin = async () => {
-    setAuthError(null);
-    setOwnerLoginSubmitting(true);
-    try {
-      let targetUser = firebaseUser;
-      if (
-        !targetUser ||
-        !targetUser.emailVerified ||
-        targetUser.email?.toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
-      ) {
-        const result = await signInWithPopup(auth, googleProvider);
-        targetUser = result.user;
-      }
-      const idToken = await targetUser.getIdToken(true);
-      const res = await fetch("/api/admin/owner-login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken }),
-      });
-      const data = await safeParseJson<{ token: string; error?: string }>(res);
-      if (!res.ok) {
-        throw new Error(data.error || "هذا الحساب غير مصرح له بالدخول كمالك للموقع.");
-      }
-      setPasswordInput("");
-      setShowForgotHelp(false);
-      onSetAdminToken(data.token);
-    } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : "تعذر التحقق من حساب Google الخاص بالمالك."
-      );
-    } finally {
-      setOwnerLoginSubmitting(false);
     }
   };
 
@@ -376,42 +316,51 @@ export function AdminPage({
           headers: { Authorization: `Bearer ${adminToken}` },
         });
       } catch {
-        // Ignore network errors on logout
+        // Ignore when running without backend server
       }
     }
     onSetAdminToken(null);
     setDashboard(null);
-    setPasswordInput("");
     setAuthError(null);
+    if (firebaseUser) {
+      try {
+        await signOut(auth);
+      } catch {
+        // Ignore signOut errors
+      }
+    }
   };
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adminToken) return;
+    if (!canAccessDashboard) return;
     setSavingConfig(true);
     setDashError(null);
     try {
-      const res = await fetch("/api/admin/config", {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify(draftConfig),
-      });
-      if (res.status === 401) {
-        handleLogout();
-        return;
-      }
-      const data = await safeParseJson<{ config: PlatformConfig; error?: string }>(res);
-      if (!res.ok) throw new Error(data.error || "تعذر حفظ الإعدادات.");
-
       if (isAdminSessionVerified) {
         await saveAppConfigToFirestore(draftConfig);
       }
 
-      onConfigUpdated(data.config);
-      showToast("تم حفظ إعدادات المنصة");
+      if (adminToken) {
+        try {
+          const res = await fetch("/api/admin/config", {
+            method: "PUT",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${adminToken}`,
+            },
+            body: JSON.stringify(draftConfig),
+          });
+          if (res.status === 401) {
+            onSetAdminToken(null);
+          }
+        } catch {
+          // Optional server sync unavailable on static hosting
+        }
+      }
+
+      onConfigUpdated(draftConfig);
+      showToast("تم حفظ إعدادات المنصة في Firebase");
       await fetchDashboard(adminToken);
     } catch (err) {
       setDashError(err instanceof Error ? err.message : "تعذر حفظ الإعدادات.");
@@ -429,56 +378,25 @@ export function AdminPage({
       });
       if (res.ok) {
         showToast("تم مسح سجل الطلبات");
-        fetchDashboard(adminToken);
+        await fetchDashboard(adminToken);
       }
     } catch {
-      setDashError("تعذر مسح السجلات.");
+      setDashError("سجل الطلبات المحلي متاح عند تشغيل الخادم فقط.");
     }
   };
 
   const handleClearLoginLogs = async () => {
-    if (!adminToken || !isAdminSessionVerified) return;
+    if (!isAdminSessionVerified) return;
     try {
       await clearLoginLogsInFirestore();
       setLoginLogs([]);
       showToast("تم مسح سجل الدخولات");
     } catch {
-      setDashError("تعذر مسح سجل الدخولات من السحابة.");
-    }
-  };
-
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!adminToken) return;
-    setPwdMsg(null);
-    setPwdError(null);
-
-    if (newPwd.length < 8) {
-      setPwdError("كلمة السر الجديدة يجب أن لا تقل عن 8 أحرف.");
-      return;
-    }
-
-    try {
-      const res = await fetch("/api/admin/change-password", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ currentPassword: currentPwd, newPassword: newPwd }),
-      });
-      const data = await safeParseJson<{ ok?: boolean; error?: string }>(res);
-      if (!res.ok) throw new Error(data.error || "تعذر تحديث كلمة السر.");
-      setCurrentPwd("");
-      setNewPwd("");
-      setPwdMsg("تم تحديث كلمة سر المدير بنجاح.");
-    } catch (err) {
-      setPwdError(err instanceof Error ? err.message : "تعذر تحديث كلمة السر.");
+      setDashError("تعذر مسح سجل الدخولات من Firebase.");
     }
   };
 
   const handleExportReport = () => {
-    if (!dashboard) return;
     // Report includes usernames and activity counts only — zero emails or passwords
     const report = {
       exportedAt: new Date().toISOString(),
@@ -497,9 +415,9 @@ export function AdminPage({
         username: l.userName,
         createdAt: l.createdAt,
       })),
-      stats: dashboard.stats,
+      stats: dashboard?.stats ?? null,
       config: draftConfig,
-      recentLogs: dashboard.logs,
+      recentLogs: dashboard?.logs ?? [],
     };
     const blob = new Blob([JSON.stringify(report, null, 2)], {
       type: "application/json;charset=utf-8",
@@ -523,7 +441,7 @@ export function AdminPage({
       const currentManaged = cloudUsers.find((u) => u.id === firebaseUser.uid);
       if (currentManaged) {
         await adminSetUserXpInFirestore(currentManaged, nextXp);
-        if (adminToken) await fetchDashboard(adminToken);
+        await fetchDashboard(adminToken);
       }
     }
     onUpdateStudent({ xp: nextXp });
@@ -531,7 +449,7 @@ export function AdminPage({
   };
 
   const handleBanUser = async (user: ManagedUser) => {
-    if (!adminToken || !isAdminSessionVerified || busyUserId) return;
+    if (!isAdminSessionVerified || busyUserId) return;
     setBusyUserId(user.id);
     setDashError(null);
     try {
@@ -547,7 +465,7 @@ export function AdminPage({
   };
 
   const handleUnbanUser = async (user: ManagedUser) => {
-    if (!adminToken || !isAdminSessionVerified || busyUserId) return;
+    if (!isAdminSessionVerified || busyUserId) return;
     setBusyUserId(user.id);
     setDashError(null);
     try {
@@ -563,7 +481,7 @@ export function AdminPage({
   };
 
   const handleDeleteUser = async (user: ManagedUser) => {
-    if (!adminToken || !isAdminSessionVerified || busyUserId) return;
+    if (!isAdminSessionVerified || busyUserId) return;
     setBusyUserId(user.id);
     setDashError(null);
     try {
@@ -594,7 +512,7 @@ export function AdminPage({
   }, [cloudUsers, userSearch, userFilter]);
 
   // Locked View (Password Gate)
-  if (!adminToken) {
+  if (!canAccessDashboard) {
     return (
       <div className="max-w-lg mx-auto pt-4 sm:pt-8 space-y-6">
         <div className="rounded-3xl bg-white dark:bg-slate-900 border border-blue-100 dark:border-slate-800 shadow-[0_12px_36px_rgba(37,99,235,0.08)] dark:shadow-none p-6 sm:p-8 space-y-6">
@@ -606,11 +524,7 @@ export function AdminPage({
               لوحة تحكم المدير
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              {statusLoading
-                ? "جاري التحقق من إعدادات الأمان..."
-                : needsSetup
-                ? "لم يتم ضبط كلمة سر المدير بعد. أنشئ كلمة سر خاصة بك الآن لقفل اللوحة وحمايتها."
-                : "منطقة محمية خاصة بصاحب التطبيق. أدخل كلمة السر للدخول."}
+              الدخول يتم مباشرة عبر <strong>Firebase Authentication</strong> ويعمل على جميع الروابط والاستضافات بدون قيود.
             </p>
           </div>
 
@@ -624,141 +538,45 @@ export function AdminPage({
             </div>
           )}
 
-          {!statusLoading && (
-            <form
-              noValidate
-              onSubmit={needsSetup ? handleSetupSubmit : handleLoginSubmit}
-              className="space-y-4"
-            >
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="admin-password-input"
-                  className="block text-sm font-bold text-slate-700 dark:text-slate-300"
-                >
-                  {needsSetup ? "كلمة سر المدير الجديدة (8 أحرف فأكثر)" : "كلمة سر المدير"}
-                </label>
-                <div className="relative">
-                  <input
-                    id="admin-password-input"
-                    type={showPassword ? "text" : "password"}
-                    dir="ltr"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    autoComplete={needsSetup ? "new-password" : "current-password"}
-                    value={passwordInput}
-                    onChange={(e) => setPasswordInput(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full min-h-[48px] pl-4 pr-12 py-2.5 text-left rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((s) => !s)}
-                    aria-label={showPassword ? "إخفاء كلمة السر" : "إظهار كلمة السر"}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {needsSetup && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="admin-password-confirm"
-                    className="block text-sm font-bold text-slate-700 dark:text-slate-300"
-                  >
-                    تأكيد كلمة السر
-                  </label>
-                  <input
-                    id="admin-password-confirm"
-                    type={showPassword ? "text" : "password"}
-                    dir="ltr"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    autoComplete="new-password"
-                    value={confirmPasswordInput}
-                    onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                    placeholder="أعد كتابة كلمة السر"
-                    className="w-full min-h-[48px] px-4 py-2.5 text-left rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-              )}
-
+          {checkingAdminRole ? (
+            <div className="py-4 text-center text-sm font-bold text-slate-600 dark:text-slate-300">
+              جاري التحقق من صلاحيات المدير عبر Firebase...
+            </div>
+          ) : (
+            <div className="space-y-3">
               <button
-                type="submit"
-                disabled={authSubmitting || ownerLoginSubmitting}
+                type="button"
+                disabled={authSubmitting}
+                onClick={handleFirebaseAdminSignIn}
                 className="w-full min-h-[48px] px-5 py-3 rounded-2xl bg-gradient-to-l from-[#3B82F6] to-[#1D4ED8] hover:from-[#2563EB] hover:to-[#1E40AF] disabled:opacity-60 text-white font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 shadow-md shadow-blue-500/20 cursor-pointer transition-all"
               >
-                <Unlock className="w-4 h-4" />
+                <LogIn className="w-4 h-4" />
                 <span>
                   {authSubmitting
-                    ? "جاري التحقق..."
-                    : needsSetup
-                    ? "تثبيت كلمة السر والدخول للوحة"
-                    : "دخول المدير"}
+                    ? "جاري التحقق عبر Firebase..."
+                    : "دخول المدير بحساب Google"}
                 </span>
               </button>
 
-              {!needsSetup && (
-                <div className="space-y-2.5 pt-1">
+              {firebaseUser && (
+                <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-3.5 text-xs sm:text-sm text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3">
+                  <span>الحساب الحالي لا يملك صلاحية المدير.</span>
                   <button
                     type="button"
-                    disabled={authSubmitting || ownerLoginSubmitting}
-                    onClick={handleOwnerGoogleLogin}
-                    className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-60 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                    onClick={() => signOut(auth)}
+                    className="font-bold underline cursor-pointer shrink-0"
                   >
-                    <LogIn className="w-4 h-4" />
-                    <span>
-                      {ownerLoginSubmitting
-                        ? "جاري التحقق من حساب المالك..."
-                        : "دخول مباشر للمالك بحساب Google"}
-                    </span>
+                    تبديل الحساب
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowForgotHelp((v) => !v)}
-                    className="w-full text-center text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline py-1 cursor-pointer inline-flex items-center justify-center gap-1.5"
-                  >
-                    <KeyRound className="w-3.5 h-3.5" />
-                    <span>{showForgotHelp ? "إخفاء تعليمات كلمة السر" : "نسيت كلمة السر؟ / طريقة تعديلها"}</span>
-                  </button>
-
-                  {showForgotHelp && (
-                    <div className="rounded-2xl bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/70 p-4 text-xs sm:text-sm text-slate-700 dark:text-slate-200 space-y-2 leading-relaxed">
-                      <p className="font-extrabold text-slate-900 dark:text-slate-100">
-                        أين تُحفظ كلمة سر المدير وكيف تعدّلها؟
-                      </p>
-                      <p>
-                        {envConfigured
-                          ? "كلمة السر محفوظة في إعدادات الخادم السرية باسم "
-                          : "كلمة السر محفوظة مؤقتاً في ذاكرة الخادم حتى تضبط المتغير السري "}
-                        <code dir="ltr" className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-blue-200 dark:border-slate-700 font-code text-xs">
-                          ADMIN_PASSCODE
-                        </code>
-                        {" "}وليست موجودة في كود الواجهة أو قاعدة البيانات.
-                      </p>
-                      <p>
-                        لتغييرها: افتح <strong dir="ltr">Settings &gt; Secrets</strong>، عدّل قيمة{" "}
-                        <code dir="ltr" className="font-code text-xs">ADMIN_PASSCODE</code>{" "}
-                        إلى أي كلمة سر تريدها (تقبل جميع الحروف والأرقام والرموز)، ثم أعد تشغيل أو نشر التطبيق.
-                      </p>
-                      <p>
-                        ويمكنك حالياً استخدام زر <strong>دخول مباشر للمالك بحساب Google</strong> أعلاه للوصول الفوري إلى اللوحة.
-                      </p>
-                    </div>
-                  )}
                 </div>
               )}
-            </form>
+            </div>
           )}
 
           <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              <span>التحقق يتم على الخادم وقاعدة البيانات</span>
+              <span>التحقق يتم عبر Firebase فقط</span>
             </span>
             <button
               type="button"
@@ -923,19 +741,16 @@ export function AdminPage({
 
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-blue-100 dark:border-slate-800 p-4 sm:p-5 space-y-1">
           <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-            <span>حالة الخادم</span>
-            <ShieldCheck
-              className={`w-4 h-4 ${
-                dashboard?.geminiConfigured ? "text-emerald-600" : "text-amber-500"
-              }`}
-            />
+            <span>حالة الاتصال</span>
+            <ShieldCheck className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100">
-            {draftConfig.maintenanceMode ? "وضع صيانة" : "يعمل بنجاح"}
+            {draftConfig.maintenanceMode ? "وضع صيانة" : "متصل بـ Firebase"}
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-            التشغيل: {formatUptime(dashboard?.serverUptimeSeconds ?? 0)} · أخطاء:{" "}
-            {dashboard?.stats.errorCount ?? 0}
+            {dashboard
+              ? `التشغيل: ${formatUptime(dashboard.serverUptimeSeconds)} · أخطاء: ${dashboard.stats.errorCount}`
+              : "وضع السحابة المباشر (يعمل على كل الاستضافات)"}
           </div>
         </div>
       </section>
@@ -1332,47 +1147,14 @@ export function AdminPage({
               </h2>
             </div>
 
-            {envConfigured ? (
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed bg-blue-50/70 dark:bg-blue-950/40 p-3.5 rounded-2xl border border-blue-100 dark:border-blue-900/60">
-                كلمة سر المدير محمية حالياً عبر متغير البيئة السري{" "}
-                <code dir="ltr">ADMIN_PASSCODE</code> في إعدادات المشروع.
+            <div className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed bg-emerald-50/70 dark:bg-emerald-950/40 p-3.5 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/60 space-y-1.5">
+              <div className="font-extrabold text-emerald-800 dark:text-emerald-300">
+                دخول المدير مربوط مباشرة بـ Firebase Authentication
+              </div>
+              <p>
+                يعمل تسجيل الدخول وإدارة المستخدمين والإعدادات على جميع الروابط والاستضافات (بما فيها Netlify) دون الاعتماد على خادم الاستضافة.
               </p>
-            ) : (
-              <form noValidate onSubmit={handleChangePassword} className="space-y-3">
-                <input
-                  type="password"
-                  dir="ltr"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  autoComplete="current-password"
-                  value={currentPwd}
-                  onChange={(e) => setCurrentPwd(e.target.value)}
-                  placeholder="كلمة السر الحالية"
-                  className="w-full min-h-[42px] px-3.5 py-2 text-left rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100"
-                />
-                <input
-                  type="password"
-                  dir="ltr"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  autoComplete="new-password"
-                  value={newPwd}
-                  onChange={(e) => setNewPwd(e.target.value)}
-                  placeholder="كلمة السر الجديدة (8 أحرف فأكثر)"
-                  className="w-full min-h-[42px] px-3.5 py-2 text-left rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-slate-100"
-                />
-                {pwdError && <p className="text-xs text-red-600 dark:text-red-400">{pwdError}</p>}
-                {pwdMsg && <p className="text-xs text-emerald-600 dark:text-emerald-400">{pwdMsg}</p>}
-                <button
-                  type="submit"
-                  className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold cursor-pointer"
-                >
-                  تحديث كلمة السر
-                </button>
-              </form>
-            )}
+            </div>
           </div>
         </div>
       </div>
